@@ -31,6 +31,7 @@ import json
 import os
 import sys
 import time
+import urllib.parse
 from typing import Optional
 
 import httpx
@@ -120,6 +121,25 @@ OAUTH_TOKEN = "https://discord.com/api/oauth2/token"
 MANAGE_GUILD = 0x20  # Discord permission bit for "Manage Server"
 SESSION_COOKIE = "dash_session"
 SESSION_TTL = 7 * 24 * 3600  # 7 days
+
+
+def _oauth_login_url() -> str:
+    """Discord OAuth2 authorize URL.
+
+    The redirect_uri MUST be percent-encoded (urllib.parse.quote with
+    safe=""): Discord rejects the authorize request with
+    "Invalid OAuth2 redirect_uri" if it is sent raw, because the
+    unencoded "://" and "/" in e.g.
+    http://195.58.134.231:6528/callback are not a valid single
+    query-string value. Encoding it makes Discord receive (after
+    decoding) exactly REDIRECT_URI — the URI registered in the
+    Developer Portal — character for character.
+    """
+    return (
+        f"{OAUTH_AUTHORIZE}?client_id={urllib.parse.quote(DISCORD_CLIENT_ID, safe='')}"
+        f"&redirect_uri={urllib.parse.quote(REDIRECT_URI, safe='')}"
+        f"&response_type=code&scope=identify%20guilds"
+    )
 
 app = FastAPI(title="Discord Bot Dashboard")
 
@@ -232,14 +252,20 @@ async def index(request: Request):
 DASHBOARD_PUBLIC_URL on a remote host).</p></div>""")
     session = read_session(request)
     if not session:
-        login_url = (
-            f"{OAUTH_AUTHORIZE}?client_id={DISCORD_CLIENT_ID}"
-            f"&redirect_uri={REDIRECT_URI}&response_type=code&scope=identify%20guilds"
-        )
+        login_url = _oauth_login_url()
         return page("Bot Dashboard", f"""
 <div class="card"><p>Log in with Discord to manage servers where you have
 <b>Manage Server</b> permission.</p>
-<p><a href="{login_url}"><button>Login with Discord</button></a></p></div>""")
+<p><a href="{html.escape(login_url)}"><button>Login with Discord</button></a></p></div>
+<div class="card"><p><b>Redirect URI this dashboard is sending to Discord:</b><br>
+<code>{html.escape(REDIRECT_URI)}</code></p>
+<p>Register exactly this URI in the Developer Portal → OAuth2 → Redirects
+— copy it from here, character for character, and click <b>Save Changes</b>
+in the portal. If Discord says "Invalid OAuth2 redirect_uri", the URI
+above does not match what is registered (wrong host, wrong port, a
+trailing slash, or it was registered on a different application — check
+that the Client ID in your <code>.env</code> belongs to the same
+application whose Redirects page you are looking at).</p></div>""")
     try:
         guilds = await user_managed_guilds(session["token"])
     except httpx.HTTPStatusError:
@@ -261,10 +287,7 @@ DASHBOARD_PUBLIC_URL on a remote host).</p></div>""")
 
 @app.get("/login")
 async def login():
-    return RedirectResponse(
-        f"{OAUTH_AUTHORIZE}?client_id={DISCORD_CLIENT_ID}"
-        f"&redirect_uri={REDIRECT_URI}&response_type=code&scope=identify%20guilds"
-    )
+    return RedirectResponse(_oauth_login_url())
 
 
 @app.get("/callback")

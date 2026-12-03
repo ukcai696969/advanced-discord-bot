@@ -136,6 +136,32 @@ Pterodactyl setup:
    dashboard (so you can see the setup page) and prints an error
    instead of exiting — set the token and restart the server.
 
+### Troubleshooting: "Invalid OAuth2 redirect_uri" on login
+
+Discord rejects the login if the redirect URI the dashboard sends
+does not exactly match one registered in the Developer Portal.
+Fix it in this order:
+1. **Restart the Pterodactyl server after copying files.**
+   Old code keeps running until you restart — copying a new
+   `dashboard/app.py` over the old one does nothing on its own.
+2. **Check the URI shown on the dashboard login page.** Open the
+   dashboard (not logged in) and read the "Redirect URI this
+   dashboard is sending to Discord" box — that is the exact URI
+   being sent. Copy it from there, character for character.
+3. **Compare it with the portal.** In the Developer Portal →
+   OAuth2 → Redirects, that exact URI must be listed — same host,
+   same port, no trailing slash, `/callback` at the end. If it
+   differs, paste the URI from step 2 in and click **Save Changes**
+   in the portal (adding it without saving does nothing).
+4. **Same application?** Make sure the Client ID in your `.env`
+   belongs to the same application whose Redirects page you are
+   looking at — a URI registered on a different application will
+   not count.
+5. If the dashboard shows a `localhost` URI on Pterodactyl, the
+   server is running old code or `SERVER_IP` was not picked up —
+   restart it, or set `DASHBOARD_PUBLIC_URL` explicitly to e.g.
+   `http://195.58.134.231:6528` and restart.
+
 Locally, `python3 main.py` works exactly the same way, with the
 dashboard at http://localhost:8000.
 
