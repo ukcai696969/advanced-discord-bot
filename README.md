@@ -105,22 +105,34 @@ Pterodactyl setup:
 2. **Startup command:** `python3 main.py`
 3. **Allocate one port** in the server's Network settings — that is
    the dashboard port. Set `DASHBOARD_PORT` to that allocated port
-   (default 8000) in the server's variables / `.env`.
+   (default 8000) in the server's variables / `.env`. If you leave
+   `DASHBOARD_PORT` unset, Pterodactyl's `SERVER_PORT` is used
+   automatically.
 4. **Environment variables** (Pterodactyl variables, or in `.env`):
    `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`,
    `DASHBOARD_SECRET` (any long random string),
-   `DASHBOARD_HOST=0.0.0.0`, `DASHBOARD_PORT=<allocated port>`,
-   `DASHBOARD_PUBLIC_URL=http://<your-node-IP>:<allocated port>`
-   (no trailing slash — only needed so Discord OAuth2 login works
-   from the panel; see below).
-5. **Dashboard login on Pterodactyl:** in the Discord Developer
+   `DASHBOARD_HOST=0.0.0.0`, `DASHBOARD_PORT=<allocated port>`.
+   `DASHBOARD_PUBLIC_URL` is optional now — if unset, it is worked
+   out automatically from Pterodactyl's `SERVER_IP` + `SERVER_PORT`
+   (e.g. `http://195.58.134.231:6528`).
+5. **⚠️ Do NOT set `DASHBOARD_HOST` to the node IP.** A container
+   can only bind `0.0.0.0` (or `127.0.0.1`) — it has no interface
+   with the node's public IP, so setting `DASHBOARD_HOST` to e.g.
+   `195.58.134.231` makes uvicorn fail on startup with:
+   `ERROR: could not bind on any address out of [('195.58.134.231', 6528)]`
+   and the server shuts down. `main.py` now logs a warning and falls
+   back to `0.0.0.0` if you do set it, but leave it at `0.0.0.0`.
+   Pterodactyl forwards the allocated port to `0.0.0.0` for you.
+   `SERVER_IP` is never used as a bind address — only to work out
+   the public URL for the dashboard login (step 6).
+6. **Dashboard login on Pterodactyl:** in the Discord Developer
    Portal → OAuth2 → Redirects, register exactly
    `<DASHBOARD_PUBLIC_URL>/callback`, e.g.
-   `http://123.45.67.89:8000/callback` — it must match
+   `http://195.58.134.231:6528/callback` — it must match
    `DASHBOARD_PUBLIC_URL` exactly, or login will fail. Then open
    the dashboard at your `DASHBOARD_PUBLIC_URL` (or the allocated
    port on your node IP) and log in with Discord.
-6. If `DISCORD_TOKEN` is missing, `main.py` still starts the
+7. If `DISCORD_TOKEN` is missing, `main.py` still starts the
    dashboard (so you can see the setup page) and prints an error
    instead of exiting — set the token and restart the server.
 

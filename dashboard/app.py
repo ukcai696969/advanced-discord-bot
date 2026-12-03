@@ -65,12 +65,50 @@ DISCORD_CLIENT_ID = os.environ.get("DISCORD_CLIENT_ID", "")
 DISCORD_CLIENT_SECRET = os.environ.get("DISCORD_CLIENT_SECRET", "")
 DASHBOARD_SECRET = os.environ.get("DASHBOARD_SECRET", "")
 DASHBOARD_HOST = os.environ.get("DASHBOARD_HOST", "0.0.0.0")
-DASHBOARD_PORT = int(os.environ.get("DASHBOARD_PORT", "8000"))
+
+
+def _dashboard_port() -> int:
+    # DASHBOARD_PORT wins; otherwise use Pterodactyl's SERVER_PORT.
+    raw = os.environ.get("DASHBOARD_PORT") or os.environ.get("SERVER_PORT") or "8000"
+    try:
+        port = int(str(raw).strip())
+    except ValueError:
+        return 8000
+    return port if 1 <= port <= 65535 else 8000
+
+
+DASHBOARD_PORT = _dashboard_port()
+
+
+def _dashboard_public_url() -> str:
+    """Public URL the dashboard is reached at.
+
+    1. DASHBOARD_PUBLIC_URL if set (explicit wins).
+    2. Pterodactyl's SERVER_IP + SERVER_PORT, e.g.
+       http://195.58.134.231:6528 — so the OAuth2 redirect URI is
+       correct on Pterodactyl without setting anything manually.
+       SERVER_IP is only used here for the *public* URL, never as a
+       bind address (a container cannot bind the node's public IP).
+    3. Fallback: http://localhost:<port>.
+    """
+    explicit = os.environ.get("DASHBOARD_PUBLIC_URL", "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    server_ip = os.environ.get("SERVER_IP", "").strip()
+    if server_ip and server_ip not in ("0.0.0.0", "127.0.0.1", "localhost", "::"):
+        server_port = os.environ.get("SERVER_PORT", "").strip()
+        port = int(server_port) if server_port.isdigit() else DASHBOARD_PORT
+        return f"http://{server_ip}:{port}"
+    return ""
+
+
 # Public URL the dashboard is reached at, e.g. http://<node-ip>:8000.
 # Only needed on a remote host (Pterodactyl): it is used for the
 # Discord OAuth2 redirect URI, which must match exactly what is
-# registered in the Developer Portal. If unset, localhost is used.
-DASHBOARD_PUBLIC_URL = os.environ.get("DASHBOARD_PUBLIC_URL", "").rstrip("/")
+# registered in the Developer Portal. If unset, it is derived from
+# Pterodactyl's SERVER_IP + SERVER_PORT when present, otherwise
+# localhost is used.
+DASHBOARD_PUBLIC_URL = _dashboard_public_url()
 if DASHBOARD_PUBLIC_URL:
     REDIRECT_URI = f"{DASHBOARD_PUBLIC_URL}/callback"
 else:
@@ -184,7 +222,7 @@ def _val(value) -> str:
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     if not DISCORD_CLIENT_ID or not DISCORD_CLIENT_SECRET or not DASHBOARD_SECRET:
-        return page("Dashboard not configured", """
+        return page("Dashboard not configured", f"""
 <div class="card"><p><b>Missing configuration.</b> Set these in your <code>.env</code>:</p>
 <ul><li>DISCORD_CLIENT_ID</li><li>DISCORD_CLIENT_SECRET</li><li>DASHBOARD_SECRET</li></ul>
 <p>Also register the redirect URI in the Discord Developer Portal
@@ -562,4 +600,7 @@ async def guild_economy(request: Request, guild_id: int):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host=DASHBOARD_HOST, port=DASHBOARD_PORT)
+    # Same rule as main.py: a container can only bind 0.0.0.0 /
+    # 127.0.0.1 — never the node's public IP.
+    _host = DASHBOARD_HOST if DASHBOARD_HOST in ("0.0.0.0", "127.0.0.1", "localhost", "::") else "0.0.0.0"
+    uvicorn.run(app, host=_host, port=DASHBOARD_PORT)

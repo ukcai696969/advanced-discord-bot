@@ -25,15 +25,30 @@ Environment (see .env.example):
   DASHBOARD_HOST         dashboard bind address, default 0.0.0.0
                          (0.0.0.0 = listen on all interfaces, so
                          Pterodactyl can expose it)
+                         IMPORTANT: a container can only bind
+                         0.0.0.0 (or 127.0.0.1) — NEVER set this to
+                         the node's public IP (e.g. 195.58.134.231).
+                         uvicorn then fails with "could not bind on
+                         any address". Any other value is logged and
+                         silently replaced with 0.0.0.0.
   DASHBOARD_PORT         dashboard port, default 8000
-                         (allocate this port in Pterodactyl)
+                         (allocate this port in Pterodactyl).
+                         If unset, Pterodactyl's SERVER_PORT is used.
   DASHBOARD_PUBLIC_URL   e.g. http://your-node-ip:8000  (optional)
                          The public URL the dashboard is reached at.
                          Only needed if it is NOT http://localhost:<port>:
                          it is used for the Discord OAuth2 redirect URI,
                          which must match exactly what you registered in
                          the Developer Portal (OAuth2 -> Redirects).
-                         If unset, the redirect is http://localhost:<port>/callback.
+                         If unset, it is derived from Pterodactyl's
+                         SERVER_IP + SERVER_PORT when present, otherwise
+                         http://localhost:<port>/callback.
+  SERVER_IP / SERVER_PORT
+                         Pterodactyl's own variables. SERVER_PORT is
+                         used as the dashboard port when DASHBOARD_PORT
+                         is unset. SERVER_IP is NEVER used as a bind
+                         address (see DASHBOARD_HOST above); it is only
+                         used to derive DASHBOARD_PUBLIC_URL.
   DATABASE_PATH          SQLite file, default bot.db
 
 Pterodactyl: startup command `python3 main.py`, allocate one port
@@ -58,12 +73,54 @@ import bot  # noqa: E402  (loads .env, defines the bot client)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("main")
 
-DASHBOARD_HOST = os.environ.get("DASHBOARD_HOST", "0.0.0.0")
-try:
-    DASHBOARD_PORT = int(os.environ.get("DASHBOARD_PORT", "8000"))
-except ValueError:
-    log.warning("DASHBOARD_PORT %r is not a number, using 8000.", os.environ.get("DASHBOARD_PORT"))
-    DASHBOARD_PORT = 8000
+# --- Dashboard bind address / port -------------------------------------
+# Root cause of the Pterodactyl failure Cai hit:
+#   "ERROR: could not bind on any address out of [('195.58.134.231', 6528)]"
+# A container has no interface with the node's public IP, so uvicorn
+# cannot bind to it — only 0.0.0.0 (all interfaces) or 127.0.0.1 work
+# inside a container, and Pterodactyl forwards the allocated port to
+# 0.0.0.0. So: never bind to an external/public IP. If DASHBOARD_HOST
+# is set to anything else (e.g. the node IP, or Pterodactyl's SERVER_IP
+# copied into it), warn and fall back to 0.0.0.0 instead of crashing.
+# SERVER_IP is deliberately never used as a bind address.
+_BINDABLE_HOSTS = {"", "0.0.0.0", "127.0.0.1", "localhost", "::"}
+
+
+def _resolve_dashboard_host() -> str:
+    raw = os.environ.get("DASHBOARD_HOST", "").strip()
+    if raw.lower() in _BINDABLE_HOSTS:
+        return raw or "0.0.0.0"
+    log.warning(
+        "DASHBOARD_HOST %r is not bindable inside a container "
+        "(only 0.0.0.0 / 127.0.0.1 work) — ignoring it and binding "
+        "0.0.0.0 instead. Do NOT set DASHBOARD_HOST to the node IP.",
+        raw,
+    )
+    return "0.0.0.0"
+
+
+def _resolve_dashboard_port() -> int:
+    # DASHBOARD_PORT wins; otherwise use Pterodactyl's SERVER_PORT.
+    raw = os.environ.get("DASHBOARD_PORT") or os.environ.get("SERVER_PORT") or "8000"
+    try:
+        port = int(str(raw).strip())
+    except ValueError:
+        log.warning("Dashboard port %r is not a number, using 8000.", raw)
+        return 8000
+    if not 1 <= port <= 65535:
+        log.warning("Dashboard port %r is out of range, using 8000.", raw)
+        return 8000
+    return port
+
+
+DASHBOARD_HOST = _resolve_dashboard_host()
+DASHBOARD_PORT = _resolve_dashboard_port()
+# Make the resolved values visible to dashboard/app.py, which is
+# imported later and reads DASHBOARD_HOST / DASHBOARD_PORT at import
+# time (for its redirect URI). This keeps both in agreement even when
+# the port came from SERVER_PORT or the host was corrected above.
+os.environ["DASHBOARD_HOST"] = DASHBOARD_HOST
+os.environ["DASHBOARD_PORT"] = str(DASHBOARD_PORT)
 
 
 def _start_dashboard():
