@@ -4,7 +4,9 @@ discord.Client + app_commands.CommandTree ONLY.
 No commands.Bot, no command_prefix, no prefix commands — everything is
 slash commands registered by the cogs via ``setup(tree, db, client)``.
 
-Run:  python3 bot.py        (needs DISCORD_TOKEN in .env, see .env.example)
+Run:  python3 bot.py        (bot only; needs DISCORD_TOKEN in .env, see .env.example)
+      python3 main.py       (RECOMMENDED: bot + dashboard in one process,
+                             for Pterodactyl — see README "Hosting on Pterodactyl")
 """
 import asyncio
 import importlib

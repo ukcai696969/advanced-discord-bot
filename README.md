@@ -69,7 +69,9 @@ The bot and the dashboard share the same SQLite database (`bot.db`).
 
 ```
 advanced-discord-bot/
-├── bot.py               # Entry point (discord.Client + CommandTree, slash only)
+├── main.py              # RECOMMENDED entry point: bot + dashboard in ONE process
+│                        #   (uvicorn in a background thread, bot on the main thread)
+├── bot.py               # Bot only (discord.Client + CommandTree, slash only)
 ├── db.py                # Shared SQLite helpers (bot + dashboard)
 ├── requirements.txt
 ├── .env.example         # Copy to .env and fill in (never commit a real .env)
@@ -82,6 +84,48 @@ advanced-discord-bot/
 └── dashboard/
     └── app.py           # FastAPI dashboard (http://localhost:8000)
 ```
+
+## Hosting on Pterodactyl (one file, one process)
+
+Pterodactyl runs a single startup command, so run **both** the bot and
+the dashboard from one file:
+
+```bash
+python3 main.py
+```
+
+That starts the Discord bot on the main thread and the FastAPI
+dashboard in a background thread in the same process, sharing the
+same `bot.db`. **No second process and no separate `uvicorn ...`
+command is needed.**
+
+Pterodactyl setup:
+1. Create a Python server (or a generic server with Python 3.11+),
+   upload / clone this repo into it.
+2. **Startup command:** `python3 main.py`
+3. **Allocate one port** in the server's Network settings — that is
+   the dashboard port. Set `DASHBOARD_PORT` to that allocated port
+   (default 8000) in the server's variables / `.env`.
+4. **Environment variables** (Pterodactyl variables, or in `.env`):
+   `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`,
+   `DASHBOARD_SECRET` (any long random string),
+   `DASHBOARD_HOST=0.0.0.0`, `DASHBOARD_PORT=<allocated port>`,
+   `DASHBOARD_PUBLIC_URL=http://<your-node-IP>:<allocated port>`
+   (no trailing slash — only needed so Discord OAuth2 login works
+   from the panel; see below).
+5. **Dashboard login on Pterodactyl:** in the Discord Developer
+   Portal → OAuth2 → Redirects, register exactly
+   `<DASHBOARD_PUBLIC_URL>/callback`, e.g.
+   `http://123.45.67.89:8000/callback` — it must match
+   `DASHBOARD_PUBLIC_URL` exactly, or login will fail. Then open
+   the dashboard at your `DASHBOARD_PUBLIC_URL` (or the allocated
+   port on your node IP) and log in with Discord.
+6. If `DISCORD_TOKEN` is missing, `main.py` still starts the
+   dashboard (so you can see the setup page) and prints an error
+   instead of exiting — set the token and restart the server.
+
+Locally, `python3 main.py` works exactly the same way, with the
+dashboard at http://localhost:8000.
 
 ## How to run it — step by step
 
@@ -118,28 +162,39 @@ DISCORD_CLIENT_ID=<your application client ID>
 DISCORD_CLIENT_SECRET=<your application client secret>
 DASHBOARD_SECRET=<any long random string you make up, e.g. from a password generator>
 DATABASE_PATH=bot.db
+DASHBOARD_HOST=0.0.0.0
 DASHBOARD_PORT=8000
+DASHBOARD_PUBLIC_URL=
 ```
-Never commit `.env` or share these values.
+Never commit `.env` or share these values. `DASHBOARD_PUBLIC_URL` is
+only needed on a remote host / Pterodactyl (see "Hosting on
+Pterodactyl" above) — leave it blank when running locally.
 
-### Step 5 — Run the bot
+### Step 5 — Run the bot AND the dashboard (one command)
 ```bash
-python3 bot.py
+python3 main.py
 ```
-You should see it log in and sync the slash commands. In Discord, type `/` in your server — all 37 commands should appear. If a command doesn't show up, wait a minute and restart the bot (Discord can take a while to sync the first time).
+This starts both in one process: the bot logs in and syncs the slash
+commands, and the dashboard starts on `DASHBOARD_HOST:DASHBOARD_PORT`
+(default http://localhost:8000). In Discord, type `/` in your server —
+all 37 commands should appear. If a command doesn't show up, wait a
+minute and restart (Discord can take a while to sync the first time).
 
-Keep this terminal/window running while the bot is online. To run it in the background on a server, use `nohup python3 bot.py &` or a process manager like `systemd`/`pm2`.
+Open the dashboard at http://localhost:8000 (or your
+`DASHBOARD_PUBLIC_URL` on a remote host), click **Log in with
+Discord**, authorise, and pick your server. Change settings there and
+click Save — the bot reads the same `bot.db`, so changes apply without
+restarting.
 
-### Step 6 — Run the dashboard (in a second terminal)
-```bash
-cd advanced-discord-bot
-uvicorn dashboard.app:app --port 8000
-```
-Open http://localhost:8000 in your browser, click **Log in with Discord**, authorise, and pick your server. Change settings there and click Save — the bot reads the same `bot.db`, so changes apply without restarting the bot (toggles are checked on each command/message).
+Keep this terminal/window running while the bot is online. On
+Pterodactyl, the startup command is `python3 main.py` (see above) —
+do not run a second `uvicorn` process.
 
-If you run the dashboard on a VPS instead of your own computer, replace `localhost` with your server's address in the redirect URI (Step 1.5) and in the URL you open, and use a real `DASHBOARD_SECRET`.
+> Old way (still works, bot only): `python3 bot.py`, plus a second
+> terminal with `uvicorn dashboard.app:app --port 8000`. Use
+> `main.py` instead — it does both.
 
-### Step 7 — Quick first setup in Discord
+### Step 6 — Quick first setup in Discord
 1. `/setsuggestions #suggestions` — where suggestions go.
 2. In the dashboard, set the **mod-log channel** (where bans/warns/timeouts are logged) and a **welcome channel/message** if you want one.
 3. `/setlevelrole` — e.g. level 5 gets a role.

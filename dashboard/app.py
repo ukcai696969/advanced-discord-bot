@@ -11,8 +11,12 @@ Setup:
      exactly this redirect URI:
          http://localhost:8000/callback
      (If DASHBOARD_PORT is changed, the redirect URI changes to match:
-     http://localhost:<port>/callback — register the new one too.)
-  3. Run:  uvicorn dashboard.app:app --port 8000
+     http://localhost:<port>/callback — register the new one too.
+     On Pterodactyl / a remote host, set DASHBOARD_PUBLIC_URL to the
+     public URL, e.g. http://<node-ip>:8000, and register
+     <that URL>/callback instead.)
+  3. Run:  python3 ../main.py     (bot + dashboard in one process)
+     or separately:  uvicorn dashboard.app:app --port 8000
      or:   python3 dashboard/app.py
      Then open http://localhost:8000
 
@@ -60,8 +64,17 @@ import db  # noqa: E402  (after sys.path fix above)
 DISCORD_CLIENT_ID = os.environ.get("DISCORD_CLIENT_ID", "")
 DISCORD_CLIENT_SECRET = os.environ.get("DISCORD_CLIENT_SECRET", "")
 DASHBOARD_SECRET = os.environ.get("DASHBOARD_SECRET", "")
+DASHBOARD_HOST = os.environ.get("DASHBOARD_HOST", "0.0.0.0")
 DASHBOARD_PORT = int(os.environ.get("DASHBOARD_PORT", "8000"))
-REDIRECT_URI = f"http://localhost:{DASHBOARD_PORT}/callback"
+# Public URL the dashboard is reached at, e.g. http://<node-ip>:8000.
+# Only needed on a remote host (Pterodactyl): it is used for the
+# Discord OAuth2 redirect URI, which must match exactly what is
+# registered in the Developer Portal. If unset, localhost is used.
+DASHBOARD_PUBLIC_URL = os.environ.get("DASHBOARD_PUBLIC_URL", "").rstrip("/")
+if DASHBOARD_PUBLIC_URL:
+    REDIRECT_URI = f"{DASHBOARD_PUBLIC_URL}/callback"
+else:
+    REDIRECT_URI = f"http://localhost:{DASHBOARD_PORT}/callback"
 DISCORD_API = "https://discord.com/api/v10"
 OAUTH_AUTHORIZE = "https://discord.com/oauth2/authorize"
 OAUTH_TOKEN = "https://discord.com/api/oauth2/token"
@@ -176,8 +189,9 @@ async def index(request: Request):
 <ul><li>DISCORD_CLIENT_ID</li><li>DISCORD_CLIENT_SECRET</li><li>DASHBOARD_SECRET</li></ul>
 <p>Also register the redirect URI in the Discord Developer Portal
 (OAuth2 → Redirects):<br>
-<code>http://localhost:8000/callback</code>
-(adjust the port if DASHBOARD_PORT is different).</p></div>""")
+<code>{html.escape(REDIRECT_URI)}</code>
+(adjust the port if DASHBOARD_PORT is different, or set
+DASHBOARD_PUBLIC_URL on a remote host).</p></div>""")
     session = read_session(request)
     if not session:
         login_url = (
@@ -548,4 +562,4 @@ async def guild_economy(request: Request, guild_id: int):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=DASHBOARD_PORT)
+    uvicorn.run(app, host=DASHBOARD_HOST, port=DASHBOARD_PORT)
